@@ -20,11 +20,13 @@
   const idOf=p=>p.split('/').pop();
 
   /* ---------- small overlay for sign-in and choosing a home ---------- */
-  const css=`#nestGate{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:24px;background:linear-gradient(#bfeaf7,#eef7f7 60%,#f6efe0);font:16px/1.5 Assistant,system-ui,sans-serif;color:#14313b;direction:${he()?'rtl':'ltr'}}
+  const css=`#nestGate{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:24px;overflow-y:auto;-webkit-overflow-scrolling:touch;background:linear-gradient(#bfeaf7,#eef7f7 60%,#f6efe0);font:16px/1.5 Assistant,system-ui,sans-serif;color:#14313b;direction:${he()?'rtl':'ltr'}}
 #nestGate .box{width:min(420px,100%);background:#fff;border-radius:24px;padding:26px 22px;box-shadow:0 20px 40px -24px #0e3a4a88}
 #nestGate h1{font-family:"Frank Ruhl Libre",serif;font-weight:500;font-size:34px;margin:0 0 6px}
 #nestGate p{margin:0 0 16px;color:#5b7780}
 #nestGate input{width:100%;font:inherit;font-size:17px;padding:13px 14px;border-radius:14px;border:1.5px solid #cfe3e6;background:#f7fbfb;margin:6px 0 12px;box-sizing:border-box}
+#nestGate input[type=radio]{width:auto;margin:0 6px;padding:0;vertical-align:middle;accent-color:#0e7490}
+#nestGate input[type=file]{font-size:14px}
 #nestGate input.code{letter-spacing:.35em;text-align:center;font-size:24px}
 #nestGate button{width:100%;font:inherit;font-weight:700;min-height:50px;border:0;border-radius:999px;background:#0e7490;color:#fff;margin-top:8px;cursor:pointer;padding:0 18px;text-align:center;display:block}
 #nestGate button.ghost{background:#e3f2f3;color:#0e7490}
