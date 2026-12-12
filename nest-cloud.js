@@ -6,8 +6,11 @@
   window.NEST_APP=true;
   const he=()=>{try{return (localStorage.getItem('ourhome:lang')||'he')==='he'}catch(e){return true}};
   const T=(h,e)=>he()?h:e;
-  if(!CFG.url||!CFG.key||!window.supabase){console.warn('Nest: missing config');return}
-  const sb=window.supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,storageKey:'nest-auth'}});
+  if(!CFG.url||!CFG.key||!window.supabase||/@@/.test(CFG.url)){console.warn('Nest: missing config');return}
+  const HP=new URLSearchParams((location.hash||'').replace(/^#/,''));
+  const AUTHP=(HP.get('access_token')||HP.get('error_description'))?HP:null;
+  if(AUTHP)history.replaceState(null,'',location.pathname+location.search);
+  const sb=window.supabase.createClient(CFG.url,CFG.key,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:false,flowType:'implicit',storageKey:'nest-auth'}});
   window.NEST_SB=sb;
   let HH=null,MID=null,UID=null;
   const store=new Map();                       // path -> data
@@ -35,24 +38,49 @@
   const $g=s=>gate&&gate.querySelector(s);
   const errTo=(m)=>{const e=$g('.err');if(e)e.textContent=m};
   const msg=e=>{const s=(e&&e.message)||String(e||'');
+    if(/invalid login credentials/i.test(s))return T('המייל או הסיסמה לא נכונים','Wrong email or password');
+    if(/email not confirmed/i.test(s))return T('צריך קודם ללחוץ על קישור האישור במייל (בודקים גם בספאם)','First tap the confirmation link in the email (check spam too)');
+    if(/already (been )?registered/i.test(s))return T('כבר יש חשבון עם המייל הזה. נכנסים עם הסיסמה.','That email already has an account. Sign in with your password.');
+    if(/password/i.test(s)&&/(at least|should|weak|short)/i.test(s))return T('סיסמה של 6 תווים לפחות','Use a password of at least 6 characters');
+    if(/same.*password|different from the old/i.test(s))return T('הסיסמה החדשה צריכה להיות שונה מהקודמת','The new password must be different');
     if(/code not found/i.test(s))return T('לא מצאנו בית עם הקוד הזה','No home with that code');
     if(/home is full/i.test(s))return T('בבית הזה כבר יש שניים','This home already has two people');
     if(/expired|invalid/i.test(s))return T('הקוד לא נכון או שפג תוקפו. אפשר לבקש קוד חדש','The code is wrong or expired. Ask for a new one');
     if(/rate|too many|security purposes/i.test(s))return T('יותר מדי ניסיונות. מחכים דקה ומנסים שוב','Too many tries. Wait a minute and try again');
     return s||T('משהו השתבש','Something went wrong')};
 
-  function signIn(){return new Promise(resolve=>{
+  const esc=v=>String(v||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const HOME=location.origin+location.pathname;
+  const EM=`type="email" name="email" required autocomplete="username" inputmode="email" autocapitalize="off" placeholder="you@example.com" dir="ltr"`;
+  function signIn(note){return new Promise(resolve=>{
     let email='';
-    const step1=()=>{show(`<h1>Nest</h1><p>${T('נכנסים עם המייל. נשלח אליך קוד של 6 ספרות.','Sign in with your email. We will send you a 6-digit code.')}</p><form id="f1"><input type="email" name="email" required autocomplete="email" inputmode="email" placeholder="you@example.com" value="${email}"><button>${T('לשלוח קוד','Send code')}</button><p class="err"></p></form>`);
-      $g('#f1').onsubmit=async ev=>{ev.preventDefault();const b=$g('button');b.disabled=true;email=ev.target.email.value.trim();
-        const {error}=await sb.auth.signInWithOtp({email,options:{shouldCreateUser:true}});
-        if(error){b.disabled=false;errTo(msg(error));return}step2()}};
-    const step2=()=>{show(`<h1>${T('בדקו את המייל','Check your email')}</h1><p>${T('הקלידו את הקוד שנשלח אל','Type the code we sent to')} <b dir="ltr">${email}</b></p><form id="f2"><input class="code" name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="••••••"><button>${T('להיכנס','Sign in')}</button><button type="button" class="ghost" id="back">${T('מייל אחר או קוד חדש','Another email or a new code')}</button><p class="err"></p></form>`);
-      $g('#back').onclick=step1;
-      $g('#f2').onsubmit=async ev=>{ev.preventDefault();const b=$g('button');b.disabled=true;
-        const {data,error}=await sb.auth.verifyOtp({email,token:ev.target.code.value.replace(/\s/g,''),type:'email'});
+    const login=err=>{show(`<h1>Nest</h1><p>${T('נכנסים עם המייל והסיסמה שלך.','Sign in with your email and password.')}</p><form id="fl"><input ${EM}><input type="password" name="pw" required autocomplete="current-password" placeholder="${T('סיסמה','Password')}" dir="ltr"><button>${T('להיכנס','Sign in')}</button><button type="button" class="ghost" id="su">${T('פעם ראשונה? ליצור חשבון','First time? Create an account')}</button><button type="button" class="ghost" id="fg">${T('שכחתי סיסמה','Forgot password')}</button><p class="err"></p></form>`);
+      const f=$g('#fl');f.email.value=email;if(err)errTo(err);
+      $g('#su').onclick=()=>{email=f.email.value.trim();signup()};
+      $g('#fg').onclick=()=>{email=f.email.value.trim();forgot()};
+      f.onsubmit=async ev=>{ev.preventDefault();const b=f.querySelector('button');b.disabled=true;email=f.email.value.trim();
+        const {data,error}=await sb.auth.signInWithPassword({email,password:f.pw.value});
         if(error||!data.session){b.disabled=false;errTo(msg(error));return}resolve(data.session)}};
-    step1()})}
+    const signup=()=>{show(`<h1>${T('חשבון חדש','New account')}</h1><p>${T('בוחרים מייל וסיסמה (6 תווים לפחות). נשלח מייל אחד לאישור.','Pick an email and a password (6+ characters). We send one email to confirm it.')}</p><form id="fs"><input ${EM}><input type="password" name="pw" required minlength="6" autocomplete="new-password" placeholder="${T('סיסמה חדשה','New password')}" dir="ltr"><button>${T('ליצור חשבון','Create account')}</button><button type="button" class="ghost" id="bk">${T('כבר יש לי חשבון','I already have an account')}</button><p class="err"></p></form>`);
+      const f=$g('#fs');f.email.value=email;$g('#bk').onclick=()=>{email=f.email.value.trim();login()};
+      f.onsubmit=async ev=>{ev.preventDefault();const b=f.querySelector('button');b.disabled=true;email=f.email.value.trim();const pw=f.pw.value;
+        const {data,error}=await sb.auth.signUp({email,password:pw,options:{emailRedirectTo:HOME}});
+        if(error){b.disabled=false;errTo(msg(error));return}
+        if(data.session){resolve(data.session);return}
+        if(data.user&&Array.isArray(data.user.identities)&&!data.user.identities.length){b.disabled=false;errTo(msg('already registered'));return}
+        sent(pw)}};
+    const sent=pw=>{show(`<h1>${T('בדקו את המייל','Check your email')}</h1><p>${T('שלחנו קישור אישור אל','We sent a confirmation link to')} <b dir="ltr">${esc(email)}</b>. ${T('לוחצים עליו (גם אם הוא נפתח בדפדפן אחר), חוזרים לכאן ולוחצים להיכנס. לא הגיע? בודקים בספאם.','Tap it (even if it opens in another browser), then come back here and sign in. Nothing? Check spam.')}</p><button id="ok">${T('אישרתי, להיכנס','Confirmed, sign in')}</button><button class="ghost" id="bk">${T('חזרה','Back')}</button><p class="err"></p>`);
+      $g('#bk').onclick=()=>login();
+      $g('#ok').onclick=async()=>{const b=$g('#ok');b.disabled=true;const {data,error}=await sb.auth.signInWithPassword({email,password:pw});if(error||!data.session){b.disabled=false;errTo(msg(error));return}resolve(data.session)}};
+    const forgot=()=>{show(`<h1>${T('שכחתי סיסמה','Forgot password')}</h1><p>${T('נשלח קישור למייל. פותחים אותו ובוחרים סיסמה חדשה.','We will email you a link. Open it and pick a new password.')}</p><form id="ff"><input ${EM}><button>${T('לשלוח קישור','Send link')}</button><button type="button" class="ghost" id="bk">${T('חזרה','Back')}</button><p class="err"></p></form>`);
+      const f=$g('#ff');f.email.value=email;$g('#bk').onclick=()=>{email=f.email.value.trim();login()};
+      f.onsubmit=async ev=>{ev.preventDefault();const b=f.querySelector('button');b.disabled=true;email=f.email.value.trim();
+        const {error}=await sb.auth.resetPasswordForEmail(email,{redirectTo:HOME});
+        if(error){b.disabled=false;errTo(msg(error));return}
+        show(`<h1>${T('נשלח','Sent')}</h1><p>${T('פותחים את הקישור במייל ובוחרים סיסמה חדשה. אחר כך נכנסים כאן איתה.','Open the link in the email and pick a new password. Then sign in here with it.')}</p><button id="bk">${T('חזרה לכניסה','Back to sign in')}</button>`);$g('#bk').onclick=()=>login()}};
+    login(note)})}
+  function newPassword(){return new Promise(resolve=>{show(`<h1>${T('סיסמה חדשה','New password')}</h1><p>${T('בוחרים סיסמה חדשה (6 תווים לפחות).','Pick a new password (6+ characters).')}</p><form id="fn"><input type="password" name="pw" required minlength="6" autocomplete="new-password" placeholder="${T('סיסמה חדשה','New password')}" dir="ltr"><button>${T('לשמור','Save')}</button><p class="err"></p></form>`);
+    $g('#fn').onsubmit=async ev=>{ev.preventDefault();const b=ev.target.querySelector('button');b.disabled=true;const {error}=await sb.auth.updateUser({password:ev.target.pw.value});if(error){b.disabled=false;errTo(msg(error));return}resolve()}})}
 
   async function myHome(){const {data,error}=await sb.from('household_members').select('household_id,member_id').eq('user_id',UID).limit(1);if(error)throw error;return data&&data[0]}
 
@@ -140,7 +168,11 @@
   /* ---------- start ---------- */
   let ready=null;
   function boot(){if(ready)return ready;ready=(async()=>{
-    let {data:{session}}=await sb.auth.getSession();if(!session)session=await signIn();UID=session.user.id;
+    let {data:{session}}=await sb.auth.getSession();let note='';
+    if(AUTHP){if(AUTHP.get('access_token')){const r=await sb.auth.setSession({access_token:AUTHP.get('access_token'),refresh_token:AUTHP.get('refresh_token')||''});
+        if(!r.error&&r.data&&r.data.session){session=r.data.session;if(AUTHP.get('type')==='recovery')await newPassword()}}
+      else note=T('הקישור כבר לא בתוקף. נכנסים עם הסיסמה או מבקשים קישור חדש.','That link has expired. Sign in with your password or ask for a new link.')}
+    if(!session)session=await signIn(note);UID=session.user.id;
     let h=await myHome();if(!h){h=await chooseHome()}HH=h.household_id;MID=h.member_id;
     show(`<h1>Nest</h1><p>${T('מדליקים את האורות…','Turning on the lights…')}</p>`);
     await loadAll();scanMedia();hide();return true})();return ready}
