@@ -1074,6 +1074,10 @@ function vInbox(){
   return `${header(t('inboxT'),t('inboxS'))}${ev.length?Object.entries(groups).map(([g,list])=>`<h3 style="margin:16px 4px 8px" class="mut">${esc(g)}</h3><div class="card" style="padding:4px 16px"><ul class="feed">${list.map(e=>evRow(e,V.inboxSeen)).join('')}</ul></div>`).join(''):empty(t('emptyInbox'))}<p style="margin-top:16px"><button class="chip" data-act="go" data-v="us" data-tab="notif">${ico('bell',16)} ${t('notifSettings')}</button></p>`;
 }
 
+function pushRow(){const P=window.NEST_PUSH;if(!P)return '';const st=P.state();
+  if(st==='on')return `<div class="row" style="gap:10px;margin:10px 0 6px;padding:10px 12px;border-radius:14px;background:#e3f2f3">${ico('bell',16)}<b class="grow sm">${t('pushIsOn')}</b><button class="chip" data-act="pushTest">${t('pushTest')}</button></div>`;
+  if(st==='off')return `<button class="btn" data-act="pushOn" style="width:100%;margin:10px 0 4px">${ico('bell',16)} ${t('pushOnB')}</button><p class="mut sm" style="margin:0 0 8px;text-align:center">${t('pushOnS')}</p>`;
+  return `<p class="mut sm" style="margin:10px 0">${t(st==='denied'?'pushDenied':st==='install'?'pushInstall':'pushNo')}</p>`}
 function vUs(){
   const h=H0(),pa=PID(),ds=allDates(),past=ds.filter(x=>daysUntil(x.occ)<0),up=ds.filter(x=>daysUntil(x.occ)>=0);
   const av=u=>{const md=moodOf(u),s=slotOf(u),ph=h.people?.[s]?.photo;return `<div class="p"><span class="av" style="--c:${md?md.c:'#d8c7b3'}">${okImg(ph)?`<img src="${esc(ph)}" alt="">`:ico('heart')}</span><b class="hand" style="font-size:28px">${esc(nm(u))}</b></div>`};
@@ -1088,7 +1092,7 @@ function vUs(){
   <button class="set" data-act="styleSheet">${ico('brush')}<span class="grow"><b>${t('designHome')}</b><br><span class="mut sm">${t('designS')} ${esc(nm(pa))}</span></span><span class="fwd">${ico('chev',18)}</span></button>
   <button class="set" data-act="lang">${ico('globe')}<span class="grow"><b>${t('language')}</b><br><span class="mut sm">${lang==='he'?'עברית':'English'}</span></span><span class="pill">${lang==='he'?'English':'עברית'}</span></button>
   ${(!h.b||MODE==='demo')?`<button class="set" data-act="invite">${ico('heart')}<span class="grow"><b>${t('invitePartner')}</b><br><span class="mut sm">${t('inviteS')}</span></span><span class="fwd">${ico('chev',18)}</span></button>`:''}
-  <div class="set" id="notif" style="display:block"><div class="row">${ico('bell')}<b class="grow">${t('notifSettings')}</b></div><p class="mut sm" style="margin:4px 0 4px">${t('notifS')}</p>${[['sends','n_sends'],['qa','n_qa'],['album','n_album'],['letters','n_letters'],['songs','n_songs'],['other','n_other']].map(([k,l])=>`<label class="sw-row"><span>${t(l)}</span><input type="checkbox" class="sw" data-mute="${k}" ${mute[k]?'':'checked'}></label>`).join('')}</div>
+  <div class="set" id="notif" style="display:block"><div class="row">${ico('bell')}<b class="grow">${t('notifSettings')}</b></div><p class="mut sm" style="margin:4px 0 4px">${t('notifS')}</p>${pushRow()}${[['sends','n_sends'],['qa','n_qa'],['album','n_album'],['letters','n_letters'],['songs','n_songs'],...(window.NEST_APP?[['mood','n_mood']]:[]),['other','n_other']].map(([k,l])=>`<label class="sw-row"><span>${t(l)}</span><input type="checkbox" class="sw" data-mute="${k}" ${mute[k]?'':'checked'}></label>`).join('')}</div>
   <button class="set" data-act="export">${ico('download')}<span class="grow"><b>${t('export')}</b><br><span class="mut sm">${t('exportS')}</span></span></button>${window.NEST_APP?`<button class="set" data-act="signOut">${ico('x')}<span class="grow"><b>${t('signOutT')}</b></span></button>`:''}
   ${MODE==='demo'?`<button class="set" data-act="swap">${ico('eye')}<span class="grow"><b>${t('viewAs')} ${esc(nm(pa))}</b><br><span class="mut sm">${t('viewAsS')}</span></span></button><button class="set" data-act="resetDemo">${ico('shuffle')}<span class="grow"><b>${t('resetDemo')}</b></span></button>`:''}
   ${D.jar.concat(D.memories,D.recipes,D.songs).some(x=>x.sample)&&MODE==='db'?`<button class="set" data-act="clearSamples">${ico('trash')}<span class="grow"><b>${t('clearSamples')}</b></span></button>`:''}
@@ -1651,6 +1655,8 @@ const ACT={
   clearStatus(){tryDo(()=>saveMe({status:null}))},
   mood(el){const r=el.getBoundingClientRect(),m=allMoods().find(x=>x.k===el.dataset.k);if(m)burst(r.left+r.width/2,r.top+r.height/2,m.ic,m.c);const inSheet=!!SHEET;const same=meM().mood===el.dataset.k;tryDo(async()=>{await saveMe(same?{moodAt:NOW()}:{mood:el.dataset.k,moodAt:NOW(),moodImg:null,moodNote:''});if(inSheet&&SHEET)moodSheet()},t('moodOk'))},
   distSheet(){distSheet()},
+  pushOn(){if(window.NEST_PUSH)tryDo(()=>window.NEST_PUSH.enable(),t('pushOk'))},
+  pushTest(){if(window.NEST_PUSH)tryDo(()=>window.NEST_PUSH.test(),t('pushTestOk'))},
   signOut(){ask(t('signOutT')+'?',t('signOutT'),()=>window.NEST_SIGNOUT&&window.NEST_SIGNOUT())},
   geoLoc(){geoHere(l=>{tryDo(async()=>{await saveMe({loc:l});if(SHEET)distSheet()},t('locOk'))},()=>toast(t('geoNo'),'err'))},
   moodSheet(){V.dollOpen=false;moodSheet()},styleSheet(){styleSheet()},
@@ -1794,6 +1800,9 @@ playOur:['לנגן את השיר שלנו','Play our song'],setOur:['לקבוע 
 searchPh:['מה מחפשים? אפשר גם #תגית','What are you looking for? #tags work too'],fromDate:['מתאריך','From'],toDate:['עד תאריך','To'],noResults:['לא נמצא כלום','Nothing found'],searchHint:['חיפוש בכל החדרים, לפי מילה, תגית או תאריך','Search every room by word, tag or date']
 };
 
+if(window.NEST_APP){Object.assign(S,{pushIsOn:['התראות פועלות בטלפון הזה','Notifications are on for this phone'],pushOnB:['להפעיל התראות לטלפון','Turn on phone notifications'],pushOnS:['גם כשהאפליקציה סגורה, כמו הודעה בוואטסאפ','Even when the app is closed, like a WhatsApp message'],pushTest:['בדיקה','Test'],pushDenied:['ההתראות חסומות בטלפון. פותחים הגדרות > התראות > Nest ומאפשרים.','Notifications are blocked. Open Settings > Notifications > Nest and allow them.'],pushInstall:['באייפון ההתראות עובדות רק כשפותחים את Nest מהאייקון במסך הבית.','On iPhone, notifications work only when Nest is opened from its Home Screen icon.'],pushNo:['הדפדפן הזה לא תומך בהתראות','This browser does not support notifications'],pushOk:['ההתראות הופעלו ✓','Notifications are on ✓'],pushTestOk:['נשלחה התראת בדיקה','Test sent'],n_mood:['מצב רוח','Mood'],notifS:['מה יופיע כאן וגם כהתראה לטלפון','What shows here and as a phone notification']});
+  window.NEST_HOOK={events:()=>events(),rerender:()=>sched(),partner:()=>({name:nm(PID()),g:gOf(PID())}),
+    moodText:u=>{const m=moodOf(u);if(!m)return '';return lang==='he'?`${nm(u)} ${gOf(u)==='f'?'מרגישה':'מרגיש'} ${m.he}`:`${nm(u)} feels ${m.en||m.he}`}}}
 if(window.NEST_APP){S.inv1=['שולחים את הקישור לאפליקציה אל','Send the app link to'];S.inv1b=['',''];S.inv3=['פותחים את הקישור, נכנסים עם המייל, בוחרים "יש לי קוד הזמנה" ומקלידים את הקוד','Open the link, sign in with email, choose "I have an invite code" and type it']}
 /* first paint */
 connect();

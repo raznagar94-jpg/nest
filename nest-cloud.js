@@ -114,7 +114,7 @@
     if(sub.q&&sub.q.order){const [f,dir]=sub.q.order;docs.sort((a,b)=>{const x=a._d[f],y=b._d[f];return (x>y?1:x<y?-1:0)*(dir==='desc'?-1:1)})}
     if(sub.q&&sub.q.limit)docs=docs.slice(0,sub.q.limit);return {docs,size:docs.length,empty:!docs.length,metadata:{fromCache:false}}}
   function emit(path){for(const s of subs){try{if(s.kind==='doc'&&s.path===path)s.cb(snapDoc(path));else if(s.kind==='col'&&s.path===colOf(path))s.cb(snapCol(s))}catch(e){console.warn(e)}}scanMedia()}
-  async function put(path,data){store.set(path,clone(data));emit(path);const {error}=await sb.from('docs').upsert({household_id:HH,path,data,updated_at:new Date().toISOString()});if(error)throw error}
+  async function put(path,data){const isNew=!store.has(path),prev=store.get(path);store.set(path,clone(data));emit(path);const {error}=await sb.from('docs').upsert({household_id:HH,path,data,updated_at:new Date().toISOString()});if(error)throw error;maybePush(path,data,isNew,prev)}
   async function del(path){store.delete(path);emit(path);const {error}=await sb.from('docs').delete().eq('household_id',HH).eq('path',path);if(error)throw error}
   const merge=(a,b)=>{const o={...(a||{})};for(const k in b){const v=b[k];if(v&&v.__delete__)delete o[k];else o[k]=v}return o};
   function docRef(path){return {id:idOf(path),path,
@@ -167,6 +167,57 @@
   const USER={id:async()=>MID,me:async()=>({id:MID,name:''}),isOwner:async()=>true,canEdit:async()=>true,can:async()=>true,profiles:async()=>({})};
   const DLS={save:async({filename,data,type})=>{const b=new Blob([data],{type:type||'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=filename||'nest.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}};
 
+  /* ---------- phone notifications (Web Push) ---------- */
+  const isIOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+  const standalone=()=>!!(navigator.standalone||(window.matchMedia&&matchMedia('(display-mode: standalone)').matches));
+  const pushOK=()=>'serviceWorker' in navigator&&'PushManager' in window&&'Notification' in window;
+  const ub64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4)),c=>c.charCodeAt(0));
+  let PSTATE='unsupported',VKEY=null;
+  async function fn(body){const {data,error}=await sb.functions.invoke('push',{body});if(error){let m=error.message;try{const j=await error.context.json();m=j.error||m}catch(e){}throw new Error(m)}return data}
+  async function getKey(){if(!VKEY){try{VKEY=localStorage.getItem('nest-vapid')}catch(e){}}if(!VKEY){VKEY=(await fn({action:'key'})).key;try{localStorage.setItem('nest-vapid',VKEY)}catch(e){}}return VKEY}
+  async function curSub(){const reg=await navigator.serviceWorker.getRegistration();return reg?reg.pushManager.getSubscription():null}
+  async function saveSub(sub){const j=sub.toJSON();const {error}=await sb.from('push_subs').upsert({user_id:UID,endpoint:j.endpoint,household_id:HH,member_id:MID,sub:j},{onConflict:'user_id,endpoint'});if(error)throw error}
+  async function refreshPush(){
+    if(isIOS&&!standalone())PSTATE='install';
+    else if(!pushOK())PSTATE='unsupported';
+    else if(Notification.permission==='denied')PSTATE='denied';
+    else if(Notification.permission==='granted'&&await curSub().catch(()=>null))PSTATE='on';
+    else PSTATE='off';
+    try{window.NEST_HOOK&&window.NEST_HOOK.rerender()}catch(e){}return PSTATE}
+  async function enablePush(){
+    if(!pushOK())throw new Error('unsupported');
+    const perm=await Notification.requestPermission();
+    if(perm!=='granted'){await refreshPush();throw new Error('denied')}
+    const reg=await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;
+    const key=await getKey();let sub=await reg.pushManager.getSubscription();
+    if(sub){const cur=sub.options&&sub.options.applicationServerKey;const same=cur&&btoa(String.fromCharCode(...new Uint8Array(cur))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')===key;if(!same){await sub.unsubscribe();sub=null}}
+    if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:ub64(key)});
+    await saveSub(sub);hideAsk();await refreshPush()}
+  async function initPush(){await refreshPush();
+    if(PSTATE==='on'){try{const sub=await curSub();if(sub)await saveSub(sub)}catch(e){}}
+    else if(PSTATE==='off'){let asked=null;try{asked=localStorage.getItem('nest-push-ask')}catch(e){}if(!asked)setTimeout(showAsk,2500)}}
+  const clearBadge=()=>{try{navigator.clearAppBadge&&navigator.clearAppBadge().catch(()=>{})}catch(e){}};clearBadge();document.addEventListener('visibilitychange',()=>{if(!document.hidden)clearBadge()});
+  window.NEST_PUSH={state:()=>PSTATE,enable:enablePush,test:()=>fn({action:'test'})};
+  const EVC=new Set(['sends','qa','memories','jar','recipes','flavors','night','wishes','songs','dates']);
+  function sendPush(cat,body,url){fn({action:'notify',cat,body,url}).catch(e=>console.warn('push',e))}
+  function maybePush(path,data,isNew,prev){try{
+    const col=colOf(path),H=window.NEST_HOOK;if(!H||!data)return;
+    if(EVC.has(col)&&isNew&&data.by===MID){setTimeout(()=>{const e=H.events().find(x=>x.at===data.at&&x.by===MID);if(e)sendPush(e.cat,e.txt,'#'+e.v)},300);return}
+    if(path==='members/'+MID&&data.mood&&(!prev||prev.mood!==data.mood)){setTimeout(()=>{const txt=H.moodText(MID);if(txt)sendPush('mood',txt,'#home')},300)}
+  }catch(e){}}
+  let ask=null;
+  function hideAsk(){if(ask){ask.remove();ask=null}}
+  function showAsk(){if(ask||PSTATE!=='off'||document.getElementById('nestGate'))return;
+    const P=(window.NEST_HOOK&&window.NEST_HOOK.partner())||{name:'',g:'x'};
+    const st=document.createElement('style');st.textContent=`#nestAsk{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:9000;background:#fff;border-radius:20px;padding:14px 16px;box-shadow:0 16px 36px -18px #0e3a4a99;font:15px/1.45 Assistant,system-ui,sans-serif;color:#14313b;direction:${he()?'rtl':'ltr'};max-width:460px;margin:0 auto}
+#nestAsk p{margin:0 0 10px}#nestAsk .b{display:flex;gap:8px}#nestAsk button{flex:1;font:inherit;font-weight:700;min-height:44px;border:0;border-radius:999px;text-align:center;padding:0 12px;display:block;background:#0e7490;color:#fff;cursor:pointer}#nestAsk button.g{background:#e3f2f3;color:#0e7490}`;
+    document.head.appendChild(st);ask=document.createElement('div');ask.id='nestAsk';
+    const who=P.name?T(`כש${P.name} ${P.g==='f'?'שולחת':'שולח'} לך משהו`,`when ${P.name} sends you something`):T('כשמשהו חדש מגיע','when something new arrives');
+    ask.innerHTML=`<p>🔔 ${T('לקבל התראה לטלפון','Get a phone notification')} ${who}?</p><div class="b"><button id="aY">${T('להפעיל','Turn on')}</button><button class="g" id="aN">${T('לא עכשיו','Not now')}</button></div>`;
+    document.body.appendChild(ask);
+    ask.querySelector('#aN').onclick=()=>{try{localStorage.setItem('nest-push-ask',String(Date.now()))}catch(e){}hideAsk()};
+    ask.querySelector('#aY').onclick=()=>{try{localStorage.setItem('nest-push-ask',String(Date.now()))}catch(e){}enablePush().catch(e=>{hideAsk();console.warn(e)})}}
+
   /* ---------- start ---------- */
   let ready=null;
   function boot(){if(ready)return ready;ready=(async()=>{
@@ -177,7 +228,7 @@
     if(!session)session=await signIn(note);UID=session.user.id;
     let h=await myHome();if(!h){h=await chooseHome()}HH=h.household_id;MID=h.member_id;
     show(`<h1>Nest</h1><p>${T('מדליקים את האורות…','Turning on the lights…')}</p>`);
-    await loadAll();scanMedia();hide();return true})();return ready}
+    await loadAll();scanMedia();hide();setTimeout(()=>initPush().catch(()=>{}),800);return true})();return ready}
   window.claude={use:async name=>{await boot();return name==='db'?DB:name==='user'?USER:name==='assets'?ASSETS:name==='downloads'?DLS:null}};
   window.NEST_SIGNOUT=async()=>{await sb.auth.signOut();location.reload()};
   if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
