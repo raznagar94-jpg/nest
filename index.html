@@ -81,9 +81,9 @@ label.f{display:block;font-size:14px;font-weight:600;color:var(--mut);margin-bot
 .fld+.fld{margin-top:14px}
 .fld[hidden]{display:none}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.sw{appearance:none;-webkit-appearance:none;width:50px;height:30px;min-height:0;padding:0;border-radius:15px;background:var(--sand);position:relative;flex:none;cursor:pointer;border:0}
-.sw::after{content:"";position:absolute;top:4px;inset-inline-start:4px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s;box-shadow:0 1px 3px #0003}
-.sw:checked{background:var(--sage)}.sw:checked::after{inset-inline-start:24px}
+.sw{appearance:none;-webkit-appearance:none;width:52px;height:32px;min-height:0;padding:0;margin:0;border-radius:16px;background:var(--sand);position:relative;flex:none;cursor:pointer;border:0;box-shadow:inset 0 0 0 1px var(--line);transition:background .2s}
+.sw::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:26px;height:26px;border-radius:50%;background:#fff;transition:inset-inline-start .2s;box-shadow:0 2px 4px #0003}
+.sw:checked{background:var(--sage);box-shadow:none}.sw:checked::after{inset-inline-start:23px}
 .err{color:#b3364f;font-size:14px;margin-top:6px}
 .skel{background:linear-gradient(90deg,var(--card2) 25%,var(--card) 50%,var(--card2) 75%);background-size:200% 100%;animation:shim 1.3s linear infinite;border-radius:24px}
 @keyframes shim{to{background-position:-200% 0}}
@@ -343,8 +343,8 @@ audio{width:100%;margin-top:8px}
 .dollEd summary{cursor:pointer;font-weight:700;min-height:32px;display:flex;align-items:center}
 .dollRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}
 .dollRow>span{width:100%;font-weight:700;font-size:14px}
-.sw{width:34px;height:34px;border-radius:50%;background:var(--c);border:3px solid var(--card);box-shadow:0 0 0 1px var(--line)}
-.sw[aria-pressed=true]{box-shadow:0 0 0 3px var(--burg)}
+.swc{width:34px;height:34px;border-radius:50%;background:var(--c);border:3px solid var(--card);box-shadow:0 0 0 1px var(--line)}
+.swc[aria-pressed=true]{box-shadow:0 0 0 3px var(--burg)}
 .dollRow .chip[aria-pressed=true]{background:var(--burg);color:var(--on)}
 .mdoll{width:66px;height:auto;display:block;margin:0 auto}
 .fly{border-radius:22px;overflow:hidden;box-shadow:var(--sh)}
@@ -1488,7 +1488,7 @@ function moodHero(){const h=H0();return `<div class="mhero"><svg viewBox="0 0 30
 function moodSheet(){
   const pa=PID(),mm=meM(),my=moodOf(ME),d=dollOf(ME);
   const card=u=>{const m=memberOf(u),md=moodOf(u);return `<div class="card mcard">${okImg(m.moodImg)?`<img class="mimg" src="${esc(m.moodImg)}" alt="${esc(nm(u))}">`:''}<div class="mrow"><b>${esc(nm(u))}${u===ME?` <span class="mut sm">(${t('me')})</span>`:''}</b>${md?`<span class="mchip" style="--c:${md.c}">${mico(md,18)} ${esc(L([md.he,md.en]))}</span>`:`<span class="mut sm">${t('noMood')}</span>`}</div>${m.moodNote?`<p class="mnote">${esc(m.moodNote)}</p>`:''}${md&&m.moodAt?`<span class="mut sm">${ago(m.moodAt)}</span>`:''}</div>`};
-  const sw=(f,arr)=>arr.map(c=>`<button class="sw" style="--c:${c}" aria-pressed="${d[f]===c}" data-act="doll" data-f="${f}" data-v="${c}" aria-label="${c}"></button>`).join('');
+  const sw=(f,arr)=>arr.map(c=>`<button class="swc" style="--c:${c}" aria-pressed="${d[f]===c}" data-act="doll" data-f="${f}" data-v="${c}" aria-label="${c}"></button>`).join('');
   sheet(`${ph(t('moodsT'))}${moodHero()}<div class="mcards">${card(pa)}${card(ME)}</div><h3 style="margin:18px 0 10px">${t('whatsYou')}</h3>${moodGrid()}${my?`<form class="card stack mform" data-form="moodx"><h3>${t('moodAddT')}</h3><label class="f" for="mx_img">${t('moodPhoto')}</label><input id="mx_img" name="img" type="file" accept="image/*">${okImg(mm.moodImg)?`<label class="sm mrm"><input type="checkbox" name="rm"> ${t('removePhoto')}</label>`:''}<label class="f" for="mx_note">${t('moodNote')}</label><textarea id="mx_note" name="note" maxlength="280" placeholder="${t('moodNotePh')}">${esc(mm.moodNote||'')}</textarea><p class="err" hidden></p><div class="foot"><button class="btn">${t('save')}</button></div></form>`:`<p class="mut sm" style="margin-top:12px">${t('pickMoodFirst')}</p>`}<details class="card dollEd"${V.dollOpen?' open':''}><summary>${t('myDoll')}</summary><div class="dollRow"><span>${t('dSkin')}</span>${sw('skin',SKINS)}</div><div class="dollRow"><span>${t('dHair')}</span>${sw('hair',HAIRS)}</div><div class="dollRow"><span>${t('dStyle')}</span>${HSTY.map(k=>`<button class="chip" aria-pressed="${d.hs===k}" data-act="doll" data-f="hs" data-v="${k}">${t('hs_'+k)}</button>`).join('')}</div><div class="dollRow"><span>${t('dTop')}</span>${sw('top',OUTFITS)}</div><div class="dollRow"><span>${t('dDress')}</span><button class="chip" aria-pressed="${!!d.dress}" data-act="doll" data-f="dress" data-v="1">${t('dDressY')}</button><button class="chip" aria-pressed="${!d.dress}" data-act="doll" data-f="dress" data-v="0">${t('dDressN')}</button></div></details>`);
 }
 /* ---------- distance between us ---------- */
