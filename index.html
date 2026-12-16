@@ -1074,10 +1074,17 @@ function vInbox(){
   return `${header(t('inboxT'),t('inboxS'))}${ev.length?Object.entries(groups).map(([g,list])=>`<h3 style="margin:16px 4px 8px" class="mut">${esc(g)}</h3><div class="card" style="padding:4px 16px"><ul class="feed">${list.map(e=>evRow(e,V.inboxSeen)).join('')}</ul></div>`).join(''):empty(t('emptyInbox'))}<p style="margin-top:16px"><button class="chip" data-act="go" data-v="us" data-tab="notif">${ico('bell',16)} ${t('notifSettings')}</button></p>`;
 }
 
+function pushPartner(){const P=window.NEST_PUSH,d=P&&P.partner&&P.partner();if(!d)return '';const pa=PID(),n=esc(nm(pa)),f=gOf(pa)==='f',he=lang==='he';
+  const subs=d.subs||[],good=x=>!x.last_status||(x.last_status>=200&&x.last_status<300),last=subs.map(x=>x.last_at).filter(Boolean).sort().pop();
+  let txt,warn=true;
+  if(!subs.length)txt=he?`אצל ${n} ההתראות לטלפון עוד לא פעילות. ${f?'היא צריכה':'הוא צריך'} לפתוח את Nest מהאייקון במסך הבית ולהפעיל אותן ב"אנחנו".`:`${n} has not turned on phone notifications yet.`;
+  else if(!subs.some(good))txt=he?`ההתראה האחרונה לטלפון של ${n} לא הגיעה (קוד ${subs[0].last_status}).`:`The last notification to ${n}'s phone failed (code ${subs[0].last_status}).`;
+  else{warn=false;txt=he?`אצל ${n} ההתראות לטלפון פעילות ✓${last?` · האחרונה נשלחה ${ago(Date.parse(last))}`:''}`:`${n}'s phone notifications are on ✓${last?` · last sent ${ago(Date.parse(last))}`:''}`}
+  return `<p class="sm" style="margin:2px 0 10px;padding:8px 12px;border-radius:12px;background:${warn?'#fbe9e4':'#eef6f2'}">${txt}</p>`}
 function pushRow(){const P=window.NEST_PUSH;if(!P)return '';const st=P.state();
-  if(st==='on')return `<div class="row" style="gap:10px;margin:10px 0 6px;padding:10px 12px;border-radius:14px;background:#e3f2f3">${ico('bell',16)}<b class="grow sm">${t('pushIsOn')}</b><button class="chip" data-act="pushTest">${t('pushTest')}</button></div>`;
-  if(st==='off')return `<button class="btn" data-act="pushOn" style="width:100%;margin:10px 0 4px">${ico('bell',16)} ${t('pushOnB')}</button><p class="mut sm" style="margin:0 0 8px;text-align:center">${t('pushOnS')}</p>`;
-  return `<p class="mut sm" style="margin:10px 0">${t(st==='denied'?'pushDenied':st==='install'?'pushInstall':'pushNo')}</p>`}
+  if(st==='on')return `<div class="row" style="gap:10px;margin:10px 0 6px;padding:10px 12px;border-radius:14px;background:#e3f2f3">${ico('bell',16)}<b class="grow sm">${t('pushIsOn')}</b><button class="chip" data-act="pushTest">${t('pushTest')}</button></div>${pushPartner()}`;
+  if(st==='off')return `<button class="btn" data-act="pushOn" style="width:100%;margin:10px 0 4px">${ico('bell',16)} ${t('pushOnB')}</button><p class="mut sm" style="margin:0 0 8px;text-align:center">${t('pushOnS')}</p>${pushPartner()}`;
+  return `<p class="mut sm" style="margin:10px 0">${t(st==='denied'?'pushDenied':st==='install'?'pushInstall':'pushNo')}</p>${pushPartner()}`}
 function vUs(){
   const h=H0(),pa=PID(),ds=allDates(),past=ds.filter(x=>daysUntil(x.occ)<0),up=ds.filter(x=>daysUntil(x.occ)>=0);
   const av=u=>{const md=moodOf(u),s=slotOf(u),ph=h.people?.[s]?.photo;return `<div class="p"><span class="av" style="--c:${md?md.c:'#d8c7b3'}">${okImg(ph)?`<img src="${esc(ph)}" alt="">`:ico('heart')}</span><b class="hand" style="font-size:28px">${esc(nm(u))}</b></div>`};
@@ -1656,7 +1663,7 @@ const ACT={
   mood(el){const r=el.getBoundingClientRect(),m=allMoods().find(x=>x.k===el.dataset.k);if(m)burst(r.left+r.width/2,r.top+r.height/2,m.ic,m.c);const inSheet=!!SHEET;const same=meM().mood===el.dataset.k;tryDo(async()=>{await saveMe(same?{moodAt:NOW()}:{mood:el.dataset.k,moodAt:NOW(),moodImg:null,moodNote:''});if(inSheet&&SHEET)moodSheet()},t('moodOk'))},
   distSheet(){distSheet()},
   pushOn(){if(window.NEST_PUSH)tryDo(()=>window.NEST_PUSH.enable(),t('pushOk'))},
-  pushTest(){if(window.NEST_PUSH)tryDo(()=>window.NEST_PUSH.test(),t('pushTestOk'))},
+  pushTest(){const P=window.NEST_PUSH;if(!P)return;P.test().then(r=>{if(r&&r.of&&r.sent===r.of)toast(t('pushTestOk'));else toast(lang==='he'?`הבדיקה לא הגיעה לטלפון (${r&&r.of?'קוד '+(r.results||[])[0]:'אין מנוי פעיל'})`:`Test did not reach the phone (${r&&r.of?'code '+(r.results||[])[0]:'no subscription'})`,'err')}).catch(e=>{console.warn(e);toast(t('saveErr'),'err')})},
   signOut(){ask(t('signOutT')+'?',t('signOutT'),()=>window.NEST_SIGNOUT&&window.NEST_SIGNOUT())},
   geoLoc(){geoHere(l=>{tryDo(async()=>{await saveMe({loc:l});if(SHEET)distSheet()},t('locOk'))},()=>toast(t('geoNo'),'err'))},
   moodSheet(){V.dollOpen=false;moodSheet()},styleSheet(){styleSheet()},
@@ -1801,7 +1808,7 @@ searchPh:['מה מחפשים? אפשר גם #תגית','What are you looking for
 };
 
 if(window.NEST_APP){Object.assign(S,{pushIsOn:['התראות פועלות בטלפון הזה','Notifications are on for this phone'],pushOnB:['להפעיל התראות לטלפון','Turn on phone notifications'],pushOnS:['גם כשהאפליקציה סגורה, כמו הודעה בוואטסאפ','Even when the app is closed, like a WhatsApp message'],pushTest:['בדיקה','Test'],pushDenied:['ההתראות חסומות בטלפון. פותחים הגדרות > התראות > Nest ומאפשרים.','Notifications are blocked. Open Settings > Notifications > Nest and allow them.'],pushInstall:['באייפון ההתראות עובדות רק כשפותחים את Nest מהאייקון במסך הבית.','On iPhone, notifications work only when Nest is opened from its Home Screen icon.'],pushNo:['הדפדפן הזה לא תומך בהתראות','This browser does not support notifications'],pushOk:['ההתראות הופעלו ✓','Notifications are on ✓'],pushTestOk:['נשלחה התראת בדיקה','Test sent'],n_mood:['מצב רוח','Mood'],notifS:['מה יופיע כאן וגם כהתראה לטלפון','What shows here and as a phone notification']});
-  window.NEST_HOOK={events:()=>events(),rerender:()=>sched(),partner:()=>({name:nm(PID()),g:gOf(PID())}),
+  window.NEST_HOOK={events:()=>events(),rerender:()=>sched(),toast:(m,k)=>toast(m,k),partner:()=>({name:nm(PID()),g:gOf(PID())}),
     moodText:u=>{const m=moodOf(u);if(!m)return '';return lang==='he'?`${nm(u)} ${gOf(u)==='f'?'מרגישה':'מרגיש'} ${m.he}`:`${nm(u)} feels ${m.en||m.he}`}}}
 if(window.NEST_APP){S.inv1=['שולחים את הקישור לאפליקציה אל','Send the app link to'];S.inv1b=['',''];S.inv3=['פותחים את הקישור, נכנסים עם המייל, בוחרים "יש לי קוד הזמנה" ומקלידים את הקוד','Open the link, sign in with email, choose "I have an invite code" and type it']}
 /* first paint */

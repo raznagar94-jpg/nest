@@ -174,6 +174,10 @@
   const ub64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')+'==='.slice((s.length+3)%4)),c=>c.charCodeAt(0));
   let PSTATE='unsupported',VKEY=null;
   async function fn(body){const {data,error}=await sb.functions.invoke('push',{body});if(error){let m=error.message;try{const j=await error.context.json();m=j.error||m}catch(e){}throw new Error(m)}return data}
+  const PURL=CFG.url+'/functions/v1/push';
+  async function fnKA(body){const {data:{session}}=await sb.auth.getSession();if(!session)throw new Error('no session');
+    const r=await fetch(PURL,{method:'POST',keepalive:true,headers:{'Content-Type':'application/json',apikey:CFG.key,Authorization:'Bearer '+session.access_token},body:JSON.stringify(body)});
+    const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
   async function getKey(){if(!VKEY){try{VKEY=localStorage.getItem('nest-vapid')}catch(e){}}if(!VKEY){VKEY=(await fn({action:'key'})).key;try{localStorage.setItem('nest-vapid',VKEY)}catch(e){}}return VKEY}
   async function curSub(){const reg=await navigator.serviceWorker.getRegistration();return reg?reg.pushManager.getSubscription():null}
   async function saveSub(sub){const j=sub.toJSON();const {error}=await sb.from('push_subs').upsert({user_id:UID,endpoint:j.endpoint,household_id:HH,member_id:MID,sub:j},{onConflict:'user_id,endpoint'});if(error)throw error}
@@ -186,33 +190,55 @@
     try{window.NEST_HOOK&&window.NEST_HOOK.rerender()}catch(e){}return PSTATE}
   async function enablePush(){
     if(!pushOK())throw new Error('unsupported');
-    const perm=await Notification.requestPermission();
+    const perm=Notification.permission==='granted'?'granted':await Notification.requestPermission();
     if(perm!=='granted'){await refreshPush();throw new Error('denied')}
     const reg=await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;
     const key=await getKey();let sub=await reg.pushManager.getSubscription();
     if(sub){const cur=sub.options&&sub.options.applicationServerKey;const same=cur&&btoa(String.fromCharCode(...new Uint8Array(cur))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')===key;if(!same){await sub.unsubscribe();sub=null}}
     if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:ub64(key)});
     await saveSub(sub);hideAsk();await refreshPush()}
+  const sameKey=(sub,key)=>{const cur=sub&&sub.options&&sub.options.applicationServerKey;return !!cur&&btoa(String.fromCharCode(...new Uint8Array(cur))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')===key};
+  const lsAge=k=>{try{const v=+localStorage.getItem(k);return v?Date.now()-v:Infinity}catch(e){return Infinity}};
   async function initPush(){await refreshPush();
-    if(PSTATE==='on'){try{const sub=await curSub();if(sub)await saveSub(sub)}catch(e){}}
-    else if(PSTATE==='off'){let asked=null;try{asked=localStorage.getItem('nest-push-ask')}catch(e){}if(!asked)setTimeout(showAsk,2500)}}
+    if(PSTATE==='on'){try{const sub=await curSub(),key=await getKey();if(sameKey(sub,key))await saveSub(sub);else await enablePush()}catch(e){console.warn('push repair',e)}}
+    else if(PSTATE==='off'){
+      if(pushOK()&&Notification.permission==='granted'){try{await enablePush()}catch(e){console.warn('push repair',e);setTimeout(showAsk,2500)}}
+      else if(lsAge('nest-push-ask')>2*864e5)setTimeout(showAsk,2500)}
+    else if((PSTATE==='install'||PSTATE==='denied')&&lsAge('nest-push-hint')>864e5)setTimeout(()=>showAsk(PSTATE),2500);
+    refreshPartner()}
+  /* the partner's notification state, for the settings screen */
+  let PARTNER=null;
+  async function refreshPartner(){try{const r=await fn({action:'status'});PARTNER=(r&&r.partners&&r.partners[0])||null;window.NEST_HOOK&&window.NEST_HOOK.rerender()}catch(e){}}
   const clearBadge=()=>{try{navigator.clearAppBadge&&navigator.clearAppBadge().catch(()=>{})}catch(e){}};clearBadge();document.addEventListener('visibilitychange',()=>{if(!document.hidden)clearBadge()});
-  window.NEST_PUSH={state:()=>PSTATE,enable:enablePush,test:()=>fn({action:'test'})};
+  window.NEST_PUSH={state:()=>PSTATE,enable:enablePush,test:()=>fn({action:'test'}),partner:()=>PARTNER,refreshPartner};
   const EVC=new Set(['sends','qa','memories','jar','recipes','flavors','night','wishes','songs','dates']);
-  function sendPush(cat,body,url){fn({action:'notify',cat,body,url}).catch(e=>console.warn('push',e))}
+  const say=(m,k)=>{try{window.NEST_HOOK&&window.NEST_HOOK.toast&&window.NEST_HOOK.toast(m,k)}catch(e){}};
+  let lastOk=0;
+  function pushFeedback(r){const P=(window.NEST_HOOK&&window.NEST_HOOK.partner())||{name:'',g:'x'},f=P.g==='f',n=P.name||T('בן/בת הזוג','your partner');
+    const later=T(`${f?'היא תראה':'הוא יראה'} את זה כש${f?'תיכנס':'ייכנס'} לאפליקציה`,`they will see it when they open the app`);
+    if(!r){say(T(`לא הצלחתי לשלוח התראה לטלפון של ${n}. ${later}`,`Could not notify ${n}'s phone. ${later}`),'err');return}
+    if(!r.of){say(T(`ל${n} עוד אין התראות פעילות בטלפון, אז ${later}`,`${n} has no phone notifications on yet, so ${later}`),'err');return}
+    if(r.sent<r.of){const c=(r.results||[]).find(x=>!(x===200||x===201));say(T(`ההתראה לא הגיעה לטלפון של ${n} (קוד ${c}). ${later}`,`The notification did not reach ${n}'s phone (code ${c}). ${later}`),'err');return}
+    if(Date.now()-lastOk>6000){lastOk=Date.now();say(T(`🔔 נשלח לטלפון של ${n}`,`🔔 Sent to ${n}'s phone`))}}
+  function sendPush(cat,body,url){const b={action:'notify',cat,body,url};
+    fnKA(b).catch(()=>fn(b)).then(r=>{pushFeedback(r);refreshPartner()}).catch(e=>{console.warn('push',e);pushFeedback(null)})}
   function maybePush(path,data,isNew,prev){try{
     const col=colOf(path),H=window.NEST_HOOK;if(!H||!data)return;
-    if(EVC.has(col)&&isNew&&data.by===MID){setTimeout(()=>{const e=H.events().find(x=>x.at===data.at&&x.by===MID);if(e)sendPush(e.cat,e.txt,'#'+e.v)},300);return}
+    if(EVC.has(col)&&isNew&&data.by===MID){setTimeout(()=>{const e=H.events().find(x=>x.at===data.at&&x.by===MID);
+      if(e)sendPush(e.cat,e.txt,'#'+e.v);else sendPush('other',T('יש משהו חדש בבית שלכם','Something new at home'),'#home')},300);return}
     if(path==='members/'+MID&&data.mood&&(!prev||prev.mood!==data.mood)){setTimeout(()=>{const txt=H.moodText(MID);if(txt)sendPush('mood',txt,'#home')},300)}
   }catch(e){}}
   let ask=null;
   function hideAsk(){if(ask){ask.remove();ask=null}}
-  function showAsk(){if(ask||PSTATE!=='off'||document.getElementById('nestGate'))return;
+  function showAsk(kind){kind=kind||'off';if(ask||PSTATE!==kind||document.getElementById('nestGate'))return;
     const P=(window.NEST_HOOK&&window.NEST_HOOK.partner())||{name:'',g:'x'};
     const st=document.createElement('style');st.textContent=`#nestAsk{position:fixed;left:12px;right:12px;bottom:calc(96px + env(safe-area-inset-bottom));z-index:9000;background:#fff;border-radius:20px;padding:14px 16px;box-shadow:0 16px 36px -18px #0e3a4a99;font:15px/1.45 Assistant,system-ui,sans-serif;color:#14313b;direction:${he()?'rtl':'ltr'};max-width:460px;margin:0 auto}
 #nestAsk p{margin:0 0 10px}#nestAsk .b{display:flex;gap:8px}#nestAsk button{flex:1;font:inherit;font-weight:700;min-height:44px;border:0;border-radius:999px;text-align:center;padding:0 12px;display:block;background:#0e7490;color:#fff;cursor:pointer}#nestAsk button.g{background:#e3f2f3;color:#0e7490}`;
     document.head.appendChild(st);ask=document.createElement('div');ask.id='nestAsk';
     const who=P.name?T(`כש${P.name} ${P.g==='f'?'שולחת':'שולח'} לך משהו`,`when ${P.name} sends you something`):T('כשמשהו חדש מגיע','when something new arrives');
+    if(kind!=='off'){const msg=kind==='install'?T('כדי לקבל התראות גם כשהאפליקציה סגורה, פותחים את Nest מהאייקון במסך הבית ולא מ-Safari.','To get notifications when the app is closed, open Nest from its Home Screen icon, not from Safari.'):T('ההתראות של Nest חסומות בטלפון. פותחים הגדרות ← התראות ← Nest ומאפשרים.','Nest notifications are blocked. Open Settings → Notifications → Nest and allow them.');
+      ask.innerHTML=`<p>🔔 ${msg}</p><div class="b"><button id="aN">${T('הבנתי','Got it')}</button></div>`;document.body.appendChild(ask);
+      ask.querySelector('#aN').onclick=()=>{try{localStorage.setItem('nest-push-hint',String(Date.now()))}catch(e){}hideAsk()};return}
     ask.innerHTML=`<p>🔔 ${T('לקבל התראה לטלפון','Get a phone notification')} ${who}?</p><div class="b"><button id="aY">${T('להפעיל','Turn on')}</button><button class="g" id="aN">${T('לא עכשיו','Not now')}</button></div>`;
     document.body.appendChild(ask);
     ask.querySelector('#aN').onclick=()=>{try{localStorage.setItem('nest-push-ask',String(Date.now()))}catch(e){}hideAsk()};
